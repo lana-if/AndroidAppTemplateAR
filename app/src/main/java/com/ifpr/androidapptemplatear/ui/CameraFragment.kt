@@ -1,9 +1,9 @@
-
 package com.ifpr.androidapptemplatear.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,11 +15,13 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -28,9 +30,6 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
-import io.github.sceneview.ar.ArSceneView
-import io.github.sceneview.ar.node.ArModelNode
-import io.github.sceneview.ar.node.PlacementMode
 import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.TrackingState
@@ -46,24 +45,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
-import android.media.MediaPlayer
 
 class CameraFragment : Fragment() {
-
-
-    private lateinit var sceneView: ArSceneView
-    private lateinit var modelNode: ArModelNode
-    private lateinit var placeButton: ExtendedFloatingActionButton
-    private lateinit var changeButton: ExtendedFloatingActionButton
-
-    private lateinit var sharedViewModel: SharedModelViewModel
 
     private val CAMERA_PERMISSION_CODE = 1001
 
     private var mediaPlayer: MediaPlayer? = null
-
-    // Acessório exibido inicialmente
-    private var currentModelFile = "oculos_de_corrida.glb"
 
     // Lista de acessórios disponíveis
     private val accessories = listOf(
@@ -93,6 +80,7 @@ class CameraFragment : Fragment() {
 
     private var container: FrameLayout? = null
     private var placeButton: ExtendedFloatingActionButton? = null
+    private var changeButton: ExtendedFloatingActionButton? = null
     private var statusText: TextView? = null
     private var overlay: View? = null
 
@@ -118,7 +106,7 @@ class CameraFragment : Fragment() {
     private var arTracking = false
     private var cameraStreaming = false
 
-    private var currentModelFile = "neutrofilo.glb"
+    private var currentModelFile = "oculos_de_corrida.glb"
 
     private lateinit var sharedViewModel: SharedModelViewModel
 
@@ -135,17 +123,14 @@ class CameraFragment : Fragment() {
             }
         }
 
-
     override fun onCreateView(
         inflater: LayoutInflater,
         parent: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-
-
         val view = inflater.inflate(
             R.layout.fragment_camera,
-            container,
+            parent,
             false
         )
 
@@ -153,29 +138,10 @@ class CameraFragment : Fragment() {
             SharedModelViewModel::class.java
         ]
 
-        sceneView = view.findViewById<ArSceneView>(R.id.sceneView).apply {
-            lightEstimationMode = Config.LightEstimationMode.DISABLED
-        }
-
         placeButton = view.findViewById(R.id.place)
         changeButton = view.findViewById(R.id.changeAccessory)
 
-        placeButton.setOnClickListener {
-            placeModel()
-        }
-
-        changeButton.setOnClickListener {
-            changeAccessory()
-        }
-
         return view
-
-        return inflater.inflate(
-            R.layout.fragment_camera,
-            parent,
-            false
-        )
-
     }
 
     override fun onViewCreated(
@@ -186,6 +152,7 @@ class CameraFragment : Fragment() {
 
         container = view.findViewById(R.id.sceneContainer)
         placeButton = view.findViewById(R.id.place)
+        changeButton = view.findViewById(R.id.changeAccessory)
 
         createControls()
 
@@ -220,6 +187,10 @@ class CameraFragment : Fragment() {
 
                 Mode.CHECKING -> Unit
             }
+        }
+
+        changeButton?.setOnClickListener {
+            changeAccessory()
         }
 
         checkAvailability()
@@ -269,12 +240,9 @@ class CameraFragment : Fragment() {
 
         parent.findViewById<View>(R.id.titleImage)?.bringToFront()
         placeButton?.bringToFront()
+        changeButton?.bringToFront()
     }
 
-    /**
-     * Identificação por características comuns de emuladores.
-     * Por escolha deste aplicativo, eles iniciam sem ARCore.
-     */
     private fun isEmulator(): Boolean {
         return Build.FINGERPRINT.startsWith("generic") ||
                 Build.FINGERPRINT.startsWith("unknown") ||
@@ -292,7 +260,6 @@ class CameraFragment : Fragment() {
     private fun checkAvailability() {
         availabilityJob?.cancel()
 
-        // Não tenta iniciar ARCore no emulador.
         if (isEmulator()) {
             requestMode(useAr = false)
             return
@@ -443,7 +410,7 @@ class CameraFragment : Fragment() {
 
                         val ready =
                             placementHit != null &&
-                                    modelNode != null
+                                    modelLoaded
 
                         placeButton?.isEnabled = ready
 
@@ -469,11 +436,6 @@ class CameraFragment : Fragment() {
         }
     }
 
-    /**
-     * Troca automaticamente quando o ARCore não consegue rastrear.
-     * Conta somente o tempo em que a tela está em primeiro plano.
-     * A ausência de uma superfície, sozinha, não provoca a troca.
-     */
     private fun startArWatchdog(expected: Int) {
         arWatchdogJob?.cancel()
 
@@ -576,7 +538,6 @@ class CameraFragment : Fragment() {
         val expected = generation
         val owner = viewLifecycleOwner
 
-        // O prazo também cobre a obtenção do CameraProvider.
         startCameraWatchdog(expected)
 
         try {
@@ -713,37 +674,79 @@ class CameraFragment : Fragment() {
         val isAr = mode == Mode.AR
         val fileName = currentModelFile
 
+        modelLoaded = false
         placeButton?.isEnabled = false
+        changeButton?.isEnabled = false
 
-        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+        /*loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val instance =
-                    scene.modelLoader.loadModelInstance(location)
+                if (isAr) {
+                    val arNode = ArModelNode(
+                        scene.engine,
+                        PlacementMode.INSTANT
+                    ).apply {
+                        isEditable = true
+                        isScaleEditable = false
+                    }
 
-                if (
-                    expected != generation ||
-                    expectedModel != modelGeneration ||
-                    sceneView !== scene
-                ) {
-                    return@launch
-                }
+                    arNode.loadModelGlbAsync(
+                        glbFileLocation = location,
+                        centerOrigin = Position(0f, 0f, 1f)
+                    ) { _ ->
+                        if (
+                            !isAdded ||
+                            expected != generation ||
+                            expectedModel != modelGeneration
+                        ) {
+                            return@loadModelGlbAsync
+                        }
 
-                if (instance == null) {
-                    statusText?.text = "Não foi possível abrir o modelo."
-                    return@launch
-                }
+                        modelLoaded = true
+                        changeButton?.isEnabled = true
+                        placeButton?.isEnabled = placementHit != null
 
-                val node = ModelNode(
-                    modelInstance = instance,
-                    scaleToUnits = if (isAr) 0.5f else 1.5f,
-                    centerOrigin = Position(0f, 0f, 0f)
-                )
+                        if (scene is ARSceneView) {
+                            scene.planeRenderer.isVisible = true
+                        }
 
-                node.isEditable = true
-                modelNode = node
+                        mediaPlayer?.release()
+                        mediaPlayer = MediaPlayer.create(
+                            requireContext(),
+                            R.raw.peao
+                        )
+                        mediaPlayer?.start()
+                    }
 
-                if (!isAr) {
+                    modelNode = arNode
+                } else {
+                    val instance =
+                        scene.modelLoader.loadModelInstance(location)
+
+                    if (
+                        expected != generation ||
+                        expectedModel != modelGeneration ||
+                        sceneView !== scene
+                    ) {
+                        return@launch
+                    }
+
+                    if (instance == null) {
+                        statusText?.text = "Não foi possível abrir o modelo."
+                        return@launch
+                    }
+
+                    val node = ModelNode(
+                        modelInstance = instance,
+                        scaleToUnits = 1.5f,
+                        centerOrigin = Position(0f, 0f, 0f)
+                    )
+
+                    node.isEditable = true
+                    modelNode = node
                     scene.addChildNode(node)
+
+                    modelLoaded = true
+                    changeButton?.isEnabled = true
                     placeButton?.isEnabled = true
                 }
 
@@ -758,18 +761,10 @@ class CameraFragment : Fragment() {
                         "Erro ao carregar: $fileName"
                 }
             }
-        }
-    }
-
-    override fun onDestroyView() {
-        mediaPlayer?.release()
-        mediaPlayer = null
-
-        super.onDestroyView()
+        }*/
     }
 
     private fun placeModel() {
-
         if (!modelLoaded) {
             Toast.makeText(
                 requireContext(),
@@ -779,48 +774,65 @@ class CameraFragment : Fragment() {
             return
         }
 
-        modelNode.anchor()
-        modelNode.isEditable = true
-        modelNode.isScaleEditable = false
-
         val ar = arView ?: return
-
+        val hit = placementHit ?: return
+        val model = modelNode ?: return
 
         if (anchorNode != null) {
             loadModel()
             return
         }
 
+        try {
+            val anchor = AnchorNode(
+                engine = ar.engine,
+                anchor = hit.createAnchor()
+            )
+
+            anchor.addChildNode(model)
+            ar.addChildNode(anchor)
+
+            anchorNode = anchor
+            placementHit = null
+
+            model.isEditable = true
+            model.isScaleEditable = false
+
+            placeButton?.apply {
+                text = "Reposicionar"
+                isEnabled = true
+            }
+
+            statusText?.text = "Objeto posicionado no ambiente."
+
+        } catch (_: Exception) {
+            statusText?.text =
+                "Não foi possível posicionar. Tente outra superfície."
+        }
+    }
 
     private fun changeAccessory() {
         accessoryIndex = (accessoryIndex + 1) % accessories.size
         currentModelFile = accessories[accessoryIndex]
 
-        modelLoaded = false
-        changeButton.isEnabled = false
-
-        loadModel(currentModelFile)
+        sharedViewModel.selectModel(currentModelFile)
+        loadModel()
     }
 
     private fun checkCameraPermission() {
         if (
             ContextCompat.checkSelfPermission(
                 requireContext(),
-                android.Manifest.permission.CAMERA
+                Manifest.permission.CAMERA
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             ActivityCompat.requestPermissions(
                 requireActivity(),
-                arrayOf(android.Manifest.permission.CAMERA),
+                arrayOf(Manifest.permission.CAMERA),
                 CAMERA_PERMISSION_CODE
-
-        val hit = placementHit ?: return
-        val model = modelNode ?: return
-
-        try {
-            val anchor = AnchorNode(
-                engine = ar.engine,
-                anchor = hit.createAnchor()
+            )
+        }
+    }
 
     override fun onRequestPermissionsResult(
         requestCode: Int,
@@ -838,7 +850,7 @@ class CameraFragment : Fragment() {
             grantResults.isNotEmpty() &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED
         ) {
-            initAR()
+            checkAvailability()
         } else if (requestCode == CAMERA_PERMISSION_CODE) {
             Toast.makeText(
                 requireContext(),
@@ -847,73 +859,6 @@ class CameraFragment : Fragment() {
             ).show()
         }
     }
-
-            anchor.addChildNode(model)
-            ar.addChildNode(anchor)
-
-
-            anchorNode = anchor
-            placementHit = null
-
-
-    private fun loadModel(fileName: String) {
-        if (!isAdded) return
-
-        modelLoaded = false
-
-        if (::changeButton.isInitialized) {
-            changeButton.isEnabled = false
-        }
-
-        if (::modelNode.isInitialized) {
-            sceneView.removeChild(modelNode)
-        }
-
-        modelNode = ArModelNode(
-            sceneView.engine,
-            PlacementMode.INSTANT
-        ).apply {
-            isEditable = true
-            isScaleEditable = false
-
-            loadModelGlbAsync(
-                glbFileLocation = fileName,
-                centerOrigin = Position(0f, 0f, 1f)
-            ) {
-                if (!isAdded) return@loadModelGlbAsync
-
-                modelLoaded = true
-
-                if (::changeButton.isInitialized) {
-                    changeButton.isEnabled = true
-                }
-
-                sceneView.planeRenderer.isVisible = true
-
-                mediaPlayer?.release()
-                mediaPlayer = MediaPlayer.create(
-                    requireContext(),
-                    R.raw.peao
-                )
-                mediaPlayer?.start()
-            }
-
-            placeButton?.apply {
-                text = "Reposicionar"
-                isEnabled = true
-            }
-
-            statusText?.text = "Objeto posicionado no ambiente."
-
-        } catch (_: Exception) {
-            statusText?.text =
-                "Não foi possível posicionar. Tente outra superfície."
-
-        }
-    }
-
-}
-
 
     private fun modelLocation(fileName: String): String? {
         val context = context ?: return null
@@ -1013,6 +958,9 @@ class CameraFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        mediaPlayer?.release()
+        mediaPlayer = null
+
         availabilityJob?.cancel()
         availabilityJob = null
 
@@ -1025,6 +973,7 @@ class CameraFragment : Fragment() {
         overlay = null
         statusText = null
         placeButton = null
+        changeButton = null
         container = null
 
         pendingAr = false
@@ -1033,4 +982,3 @@ class CameraFragment : Fragment() {
         super.onDestroyView()
     }
 }
-
