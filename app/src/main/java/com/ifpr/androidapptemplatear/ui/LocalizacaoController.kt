@@ -58,7 +58,9 @@ class LocalizacaoController(
      * Coordenadas de referência dos pontos de encontro.
      * O raio é calculado a partir de cada coordenada.
      */
+
     private val lugares = listOf(
+
         // Catedral Sant'Ana
         Lugar(
             latitude = -25.097922,
@@ -75,8 +77,21 @@ class LocalizacaoController(
         Lugar(
             latitude = -25.246243,
             longitude = -50.021782
+        ),
+
+        // Parque Ambiental Governador Manoel Ribas
+        Lugar(
+            latitude = -25.095192,
+            longitude = -50.154734
+        ),
+
+        // Buraco do Padre
+        Lugar(
+            latitude = -25.140285,
+            longitude = -50.051437
         )
     )
+
 
     private var manager: LocationManager? = null
     private var owner: LifecycleOwner? = null
