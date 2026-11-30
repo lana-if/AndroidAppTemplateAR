@@ -1,3 +1,4 @@
+
 package com.ifpr.androidapptemplatear.ui
 
 import android.Manifest
@@ -164,20 +165,24 @@ class CameraFragment : Fragment() {
             ]
 
         sharedViewModel.iniciarPartida()
+
         observarEstadoDaPartida()
         iniciarMusica()
 
-        val selectedModel = sharedViewModel.selectedModel.value
+        val primeiroNaoEncontrado =
+            sharedViewModel.proximoAcessorioNaoEncontrado()
 
-        if (!selectedModel.isNullOrBlank()) {
-            currentModelFile = selectedModel
-        } else {
-            sharedViewModel.selectModel(currentModelFile)
+        if (primeiroNaoEncontrado != null) {
+            currentModelFile = primeiroNaoEncontrado
+            accessoryIndex = accessories.indexOf(primeiroNaoEncontrado)
+
+            sharedViewModel.selectModel(primeiroNaoEncontrado)
         }
 
         sharedViewModel.selectedModel.observe(viewLifecycleOwner) { path ->
             if (!path.isNullOrBlank() && path != currentModelFile) {
                 currentModelFile = path
+                accessoryIndex = accessories.indexOf(path)
                 loadModel()
             }
         }
@@ -204,11 +209,10 @@ class CameraFragment : Fragment() {
         val parent = container?.parent as? ViewGroup
 
         if (parent != null) {
-            // A localização apenas mostra o endereço.
-            // Ela não escolhe acessórios nem altera a pontuação.
             localizacaoController.conectar(parent) { }
 
             placeButton?.bringToFront()
+            changeButton?.bringToFront()
         }
     }
 
@@ -233,6 +237,7 @@ class CameraFragment : Fragment() {
         }
 
         sharedViewModel.partidaEncerrada.observe(viewLifecycleOwner) { encerrada ->
+
             if (encerrada && !gameOverScreenOpened && isAdded) {
                 gameOverScreenOpened = true
 
@@ -301,7 +306,7 @@ class CameraFragment : Fragment() {
         }
 
         statusText = TextView(requireContext()).apply {
-            text = "Preparando visualização…"
+            text = "Preparando visualização..."
             textSize = 13f
             setTextColor(Color.WHITE)
         }
@@ -317,7 +322,7 @@ class CameraFragment : Fragment() {
             ).apply {
                 leftMargin = dp(12)
                 rightMargin = dp(12)
-                bottomMargin = dp(85)
+                bottomMargin = dp(145)
             }
         )
 
@@ -482,6 +487,7 @@ class CameraFragment : Fragment() {
                     expected == generation &&
                     mode == Mode.AR
                 ) {
+
                     arTracking =
                         frame.camera.trackingState ==
                                 TrackingState.TRACKING
@@ -511,20 +517,60 @@ class CameraFragment : Fragment() {
                                 null
                             }
 
-                        val ready =
-                            placementHit != null &&
-                                    modelLoaded
+                        val hit = placementHit
+                        val model = modelNode
 
-                        placeButton?.isEnabled =
-                            ready &&
+                        if (
+                            hit != null &&
+                            modelLoaded &&
+                            model != null
+                        ) {
+
+                            try {
+                                // Cria uma âncora na superfície detectada.
+                                val anchor = AnchorNode(
+                                    engine = ar.engine,
+                                    anchor = hit.createAnchor()
+                                )
+
+                                // Posiciona o acessório um pouco acima
+                                // da superfície para evitar sobreposição.
+                                model.position = Position(0f, 0.05f, 0f)
+
+                                // Adiciona o modelo à âncora e a âncora
+                                // à cena AR.
+                                anchor.addChildNode(model)
+                                ar.addChildNode(anchor)
+
+                                anchorNode = anchor
+
+                                placeButton?.isEnabled =
                                     sharedViewModel.partidaEncerrada.value != true
 
-                        statusText?.text =
-                            if (ready) {
-                                "Superfície encontrada. Toque em Posicionar."
-                            } else {
-                                "Mova o aparelho devagar sobre uma superfície."
+                                statusText?.text =
+                                    "Acessório encontrado! Toque em Posicionar."
+
+                            } catch (e: Exception) {
+
+                                statusText?.text =
+                                    "Erro ao exibir acessório: ${e.message}"
                             }
+
+                        } else {
+
+                            placeButton?.isEnabled = false
+
+                            statusText?.text = when {
+                                !arTracking ->
+                                    "Mova o aparelho devagar sobre uma superfície."
+
+                                !modelLoaded ->
+                                    "Carregando acessório..."
+
+                                else ->
+                                    "Procure uma superfície para encontrar o acessório."
+                            }
+                        }
                     }
                 }
             }
@@ -788,7 +834,6 @@ class CameraFragment : Fragment() {
                 "Modelo não encontrado: $currentModelFile"
 
             placeButton?.isEnabled = false
-            changeButton?.isEnabled = false
             return
         }
 
@@ -825,13 +870,19 @@ class CameraFragment : Fragment() {
                 if (instance == null) {
                     statusText?.text =
                         "Não foi possível abrir: $fileName"
-
                     return@launch
+                }
+
+                // Define um tamanho adequado para cada acessório.
+                val tamanho = when {
+                    fileName.contains("anel", ignoreCase = true) -> 0.06f
+                    fileName.contains("fone", ignoreCase = true) -> 0.22f
+                    else -> 0.18f
                 }
 
                 val node = ModelNode(
                     modelInstance = instance,
-                    scaleToUnits = 1.5f,
+                    scaleToUnits = tamanho,
                     centerOrigin = Position(0f, 0f, 0f)
                 ).apply {
                     isEditable = true
@@ -840,6 +891,9 @@ class CameraFragment : Fragment() {
 
                 modelNode = node
 
+                // Na cena de visualização normal, adiciona diretamente.
+                // No AR, o modelo será adicionado à âncora quando
+                // uma superfície for detectada.
                 if (!isAr) {
                     scene.addChildNode(node)
                 }
@@ -849,30 +903,27 @@ class CameraFragment : Fragment() {
                 changeButton?.isEnabled =
                     sharedViewModel.partidaEncerrada.value != true
 
-                placeButton?.isEnabled = if (isAr) {
-                    placementHit != null &&
-                            sharedViewModel.partidaEncerrada.value != true
+                if (isAr) {
+                    statusText?.text =
+                        "Acessório carregado. Procure uma superfície."
                 } else {
-                    sharedViewModel.partidaEncerrada.value != true
-                }
+                    statusText?.text = "Acessório carregado."
 
-                statusText?.text = if (isAr) {
-                    "Aponte para uma superfície e toque em Posicionar."
-                } else {
-                    "Acessório carregado."
+                    placeButton?.isEnabled =
+                        sharedViewModel.partidaEncerrada.value != true
                 }
 
             } catch (e: CancellationException) {
                 throw e
 
-            } catch (_: Exception) {
+            } catch (e: Exception) {
 
                 if (
                     expected == generation &&
                     expectedModel == modelGeneration
                 ) {
                     statusText?.text =
-                        "Erro ao carregar: $fileName"
+                        "Erro ao carregar $fileName: ${e.message}"
                 }
             }
         }
@@ -881,65 +932,101 @@ class CameraFragment : Fragment() {
     private fun placeModel() {
         if (sharedViewModel.partidaEncerrada.value == true) return
 
-        if (!modelLoaded) {
+        if (
+            !modelLoaded ||
+            anchorNode == null ||
+            modelNode == null
+        ) {
             Toast.makeText(
                 requireContext(),
-                "Aguarde o acessório carregar!",
+                "Aguarde o acessório aparecer!",
                 Toast.LENGTH_SHORT
             ).show()
 
             return
         }
 
-        val ar = arView ?: return
-        val hit = placementHit ?: return
-        val model = modelNode ?: return
-
-        if (anchorNode != null) {
-            loadModel()
-            return
-        }
-
         try {
-            val anchor = AnchorNode(
-                engine = ar.engine,
-                anchor = hit.createAnchor()
-            )
+            val registrado =
+                sharedViewModel.registrarEncontro(currentModelFile)
 
-            anchor.addChildNode(model)
-            ar.addChildNode(anchor)
+            // Remove o objeto da cena depois de contabilizar.
+            removeModel()
 
-            anchorNode = anchor
-            placementHit = null
+            if (!registrado) {
+                statusText?.text =
+                    "Esse acessório já foi encontrado."
 
-            model.isEditable = true
-            model.isScaleEditable = false
+                val proximo =
+                    sharedViewModel.proximoAcessorioNaoEncontrado()
 
-            placeButton?.apply {
-                text = "Reposicionar"
-                isEnabled = true
+                if (proximo != null) {
+                    selecionarAcessorio(proximo)
+                }
+
+                return
             }
 
-            statusText?.text =
-                "Objeto posicionado! Acessório encontrado."
+            if (sharedViewModel.partidaEncerrada.value == true) {
+                statusText?.text =
+                    "Parabéns! Você encontrou todos os acessórios!"
 
-            sharedViewModel.registrarEncontro(currentModelFile)
+                placeButton?.isEnabled = false
+                changeButton?.isEnabled = false
 
-        } catch (_: Exception) {
+                return
+            }
+
+            val proximo =
+                sharedViewModel.proximoAcessorioNaoEncontrado()
+
+            if (proximo != null) {
+                statusText?.text =
+                    "Acessório encontrado! +10 pontos. Procurando o próximo..."
+
+                selecionarAcessorio(proximo)
+            }
+
+        } catch (e: Exception) {
             statusText?.text =
-                "Não foi possível posicionar. Tente outra superfície."
+                "Erro ao encontrar acessório: ${e.message}"
         }
+    }
+
+    private fun selecionarAcessorio(nomeArquivo: String) {
+        if (sharedViewModel.partidaEncerrada.value == true) return
+
+        if (sharedViewModel.foiEncontrado(nomeArquivo)) return
+
+        removeModel()
+
+        currentModelFile = nomeArquivo
+        accessoryIndex = accessories.indexOf(nomeArquivo)
+
+        sharedViewModel.selectModel(nomeArquivo)
+
+        placeButton?.apply {
+            text = "Posicionar"
+            isEnabled = false
+        }
+
+        loadModel()
     }
 
     private fun changeAccessory() {
         if (sharedViewModel.partidaEncerrada.value == true) return
 
-        accessoryIndex =
-            (accessoryIndex + 1) % accessories.size
+        val proximoIndice = (1..accessories.size)
+            .map { (accessoryIndex + it) % accessories.size }
+            .firstOrNull { indice ->
+                !sharedViewModel.foiEncontrado(accessories[indice])
+            }
 
-        currentModelFile = accessories[accessoryIndex]
+        if (proximoIndice == null) return
 
-        sharedViewModel.selectModel(currentModelFile)
+        val proximo = accessories[proximoIndice]
+
+        selecionarAcessorio(proximo)
     }
 
     private fun checkCameraPermission() {
@@ -1010,6 +1097,7 @@ class CameraFragment : Fragment() {
 
         modelNode?.let { model ->
             runCatching {
+                arView?.cameraNode?.removeChildNode(model)
                 anchorNode?.removeChildNode(model)
                 scene?.removeChildNode(model)
                 model.destroy()
@@ -1017,6 +1105,7 @@ class CameraFragment : Fragment() {
         }
 
         modelNode = null
+        modelLoaded = false
 
         anchorNode?.let { anchor ->
             runCatching {
@@ -1031,6 +1120,7 @@ class CameraFragment : Fragment() {
 
         if (mode == Mode.AR) {
             placeButton?.text = "Posicionar"
+            placeButton?.isEnabled = false
         }
     }
 
