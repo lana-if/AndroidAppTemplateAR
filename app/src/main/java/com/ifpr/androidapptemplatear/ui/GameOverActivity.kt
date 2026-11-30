@@ -1,61 +1,55 @@
-
 package com.ifpr.androidapptemplatear.ui
 
+import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
-import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+
 import com.ifpr.androidapptemplatear.MainActivity
 
-class GameOverActivity : AppCompatActivity() {
+class GameOverActivity : Activity() {
+
+    companion object {
+        const val EXTRA_VENCEU = "extra_venceu"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val motivo = intent.getStringExtra("motivo")
-            ?: "O tempo acabou!"
+        val venceu = intent.getBooleanExtra(EXTRA_VENCEU, false)
 
-        val pontos = intent.getIntExtra("pontos", 0)
-
-        val venceu = intent.getBooleanExtra("venceu", false)
-
-        val painel = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(40, 40, 40, 40)
-            setBackgroundColor(Color.rgb(235, 242, 248))
+            setPadding(32, 32, 32, 32)
+            setBackgroundColor(Color.rgb(20, 24, 32))
         }
 
         val titulo = TextView(this).apply {
             text = if (venceu) "VOCÊ VENCEU!" else "GAME OVER"
             textSize = 32f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.rgb(35, 75, 100))
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
 
         val mensagem = TextView(this).apply {
-            text = motivo
-            textSize = 20f
-            setTextColor(Color.DKGRAY)
+            text = if (venceu) {
+                "Parabéns! Você encontrou os quatro acessórios."
+            } else {
+                "O tempo acabou antes de encontrar todos os acessórios."
+            }
+
+            textSize = 18f
+            setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
-            setPadding(0, 30, 0, 20)
+            setPadding(0, 24, 0, 32)
         }
 
-        val resultado = TextView(this).apply {
-            text = "Pontuação final: $pontos pontos"
-            textSize = 22f
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 40)
-        }
-
-        val botao = Button(this).apply {
+        val reiniciar = Button(this).apply {
             text = "Jogar novamente"
 
             setOnClickListener {
@@ -64,20 +58,20 @@ class GameOverActivity : AppCompatActivity() {
                     MainActivity::class.java
                 )
 
-                intent.flags =
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_NEW_TASK
+                intent.addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TASK
+                )
 
                 startActivity(intent)
                 finish()
             }
         }
 
-        painel.addView(titulo)
-        painel.addView(mensagem)
-        painel.addView(resultado)
-        painel.addView(botao)
+        root.addView(titulo)
+        root.addView(mensagem)
+        root.addView(reiniciar)
 
-        setContentView(painel)
+        setContentView(root)
     }
 }

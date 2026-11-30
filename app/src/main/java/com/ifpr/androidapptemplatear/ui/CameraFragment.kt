@@ -2,9 +2,9 @@ package com.ifpr.androidapptemplatear.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.graphics.Color
 import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -52,7 +52,6 @@ class CameraFragment : Fragment() {
 
     private var mediaPlayer: MediaPlayer? = null
 
-    // Lista de acessórios disponíveis
     private val accessories = listOf(
         "oculos_de_corrida.glb",
         "oakley_juliet_x_metal.glb",
@@ -111,6 +110,7 @@ class CameraFragment : Fragment() {
     private var currentModelFile = "oculos_de_corrida.glb"
 
     private lateinit var sharedViewModel: SharedModelViewModel
+    private var gameOverScreenOpened = false
 
     private val permissionLauncher =
         registerForActivityResult(
@@ -163,6 +163,10 @@ class CameraFragment : Fragment() {
                 SharedModelViewModel::class.java
             ]
 
+        sharedViewModel.iniciarPartida()
+        observarEstadoDaPartida()
+        iniciarMusica()
+
         val selectedModel = sharedViewModel.selectedModel.value
 
         if (!selectedModel.isNullOrBlank()) {
@@ -200,12 +204,89 @@ class CameraFragment : Fragment() {
         val parent = container?.parent as? ViewGroup
 
         if (parent != null) {
-            localizacaoController.conectar(parent) { arquivo ->
-                sharedViewModel.selectModel(arquivo)
-            }
+            // A localização apenas mostra o endereço.
+            // Ela não escolhe acessórios nem altera a pontuação.
+            localizacaoController.conectar(parent) { }
 
             placeButton?.bringToFront()
         }
+    }
+
+    private fun observarEstadoDaPartida() {
+
+        sharedViewModel.pontuacao.observe(viewLifecycleOwner) { pontos ->
+            view?.findViewById<TextView>(R.id.textPontuacao)?.text =
+                "Pontos: $pontos"
+        }
+
+        sharedViewModel.tempoRestante.observe(viewLifecycleOwner) { segundos ->
+            val minutos = segundos / 60
+            val resto = segundos % 60
+
+            view?.findViewById<TextView>(R.id.textTempo)?.text =
+                "Tempo: %02d:%02d".format(minutos, resto)
+        }
+
+        sharedViewModel.quantidadeEncontrada.observe(viewLifecycleOwner) { quantidade ->
+            view?.findViewById<TextView>(R.id.textEncontrados)?.text =
+                "Acessórios: $quantidade/4"
+        }
+
+        sharedViewModel.partidaEncerrada.observe(viewLifecycleOwner) { encerrada ->
+            if (encerrada && !gameOverScreenOpened && isAdded) {
+                gameOverScreenOpened = true
+
+                pararMusica()
+
+                placeButton?.isEnabled = false
+                changeButton?.isEnabled = false
+
+                val intent = Intent(
+                    requireContext(),
+                    GameOverActivity::class.java
+                )
+
+                intent.putExtra(
+                    GameOverActivity.EXTRA_VENCEU,
+                    sharedViewModel.venceu.value == true
+                )
+
+                startActivity(intent)
+            }
+        }
+    }
+
+    private fun iniciarMusica() {
+        if (mediaPlayer != null) return
+
+        mediaPlayer = MediaPlayer.create(
+            requireContext(),
+            R.raw.peao
+        )?.apply {
+            isLooping = true
+
+            setOnErrorListener { player, _, _ ->
+                runCatching { player.release() }
+                mediaPlayer = null
+                true
+            }
+
+            start()
+        }
+    }
+
+    private fun pararMusica() {
+        mediaPlayer?.let { player ->
+            runCatching {
+                if (player.isPlaying) player.stop()
+            }
+
+            runCatching {
+                player.release()
+            }
+        }
+
+        mediaPlayer = null
     }
 
     private fun createControls() {
@@ -296,6 +377,7 @@ class CameraFragment : Fragment() {
         try {
             ArCoreApk.getInstance()
                 .checkAvailabilityAsync(requireContext()) { availability ->
+
                     activity?.runOnUiThread {
                         if (
                             !resolved &&
@@ -303,6 +385,7 @@ class CameraFragment : Fragment() {
                             expected == generation
                         ) {
                             resolved = true
+
                             availabilityJob?.cancel()
                             availabilityJob = null
 
@@ -314,13 +397,16 @@ class CameraFragment : Fragment() {
                         }
                     }
                 }
+
         } catch (_: Exception) {
+
             if (
                 !resolved &&
                 container != null &&
                 expected == generation
             ) {
                 resolved = true
+
                 availabilityJob?.cancel()
                 availabilityJob = null
 
@@ -356,7 +442,8 @@ class CameraFragment : Fragment() {
 
         val expected = generation
 
-        statusText?.text = "Aponte para uma mesa ou para o chão."
+        statusText?.text =
+            "Aponte para uma mesa ou para o chão."
 
         placeButton?.apply {
             text = "Posicionar"
@@ -390,6 +477,7 @@ class CameraFragment : Fragment() {
             }
 
             ar.onSessionUpdated = { _, frame ->
+
                 if (
                     expected == generation &&
                     mode == Mode.AR
@@ -399,6 +487,7 @@ class CameraFragment : Fragment() {
                                 TrackingState.TRACKING
 
                     if (anchorNode == null) {
+
                         placementHit =
                             if (
                                 arTracking &&
@@ -409,7 +498,9 @@ class CameraFragment : Fragment() {
                                     ar.width / 2f,
                                     ar.height / 2f
                                 ).firstOrNull { hit ->
-                                    val plane = hit.trackable as? Plane
+
+                                    val plane =
+                                        hit.trackable as? Plane
 
                                     plane != null &&
                                             plane.type ==
@@ -424,7 +515,9 @@ class CameraFragment : Fragment() {
                             placementHit != null &&
                                     modelLoaded
 
-                        placeButton?.isEnabled = ready
+                        placeButton?.isEnabled =
+                            ready &&
+                                    sharedViewModel.partidaEncerrada.value != true
 
                         statusText?.text =
                             if (ready) {
@@ -452,6 +545,7 @@ class CameraFragment : Fragment() {
         arWatchdogJob?.cancel()
 
         arWatchdogJob = viewLifecycleOwner.lifecycleScope.launch {
+
             var withoutTrackingMs = 0L
             var lastTime = SystemClock.elapsedRealtime()
 
@@ -468,6 +562,7 @@ class CameraFragment : Fragment() {
 
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = now - lastTime
+
                 lastTime = now
 
                 val resumed = viewLifecycleOwner.lifecycle
@@ -508,6 +603,7 @@ class CameraFragment : Fragment() {
         host.setBackgroundColor(Color.rgb(45, 55, 65))
 
         val cameraView = if (useCamera) {
+
             PreviewView(requireContext()).apply {
                 implementationMode =
                     PreviewView.ImplementationMode.COMPATIBLE
@@ -516,6 +612,7 @@ class CameraFragment : Fragment() {
 
                 host.addView(this, fullSize())
             }
+
         } else {
             null
         }
@@ -527,8 +624,13 @@ class CameraFragment : Fragment() {
             )
 
             scene.lifecycle = viewLifecycleOwner.lifecycle
-            scene.cameraNode.position = Position(0f, 0f, 3f)
-            scene.cameraNode.lookAt(Position(0f, 0f, 0f))
+
+            scene.cameraNode.position =
+                Position(0f, 0f, 3f)
+
+            scene.cameraNode.lookAt(
+                Position(0f, 0f, 0f)
+            )
 
             sceneView = scene
 
@@ -539,8 +641,10 @@ class CameraFragment : Fragment() {
             if (cameraView != null) {
                 openCamera(cameraView)
             }
+
         } catch (_: Exception) {
-            statusText?.text = "Não foi possível iniciar a cena 3D."
+            statusText?.text =
+                "Não foi possível iniciar a cena 3D."
         }
     }
 
@@ -553,9 +657,11 @@ class CameraFragment : Fragment() {
         startCameraWatchdog(expected)
 
         try {
-            val future = ProcessCameraProvider.getInstance(context)
+            val future =
+                ProcessCameraProvider.getInstance(context)
 
             future.addListener({
+
                 if (
                     container == null ||
                     expected != generation ||
@@ -568,6 +674,7 @@ class CameraFragment : Fragment() {
                     val provider = future.get()
 
                     val selector = when {
+
                         provider.hasCamera(
                             CameraSelector.DEFAULT_BACK_CAMERA
                         ) -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -592,6 +699,7 @@ class CameraFragment : Fragment() {
                     cameraPreview = preview
 
                     previewView.previewStreamState.observe(owner) { state ->
+
                         if (
                             expected == generation &&
                             mode == Mode.CAMERA
@@ -608,6 +716,7 @@ class CameraFragment : Fragment() {
                     )
 
                 } catch (_: Exception) {
+
                     if (
                         expected == generation &&
                         container != null
@@ -615,9 +724,11 @@ class CameraFragment : Fragment() {
                         startPreview(useCamera = false)
                     }
                 }
+
             }, ContextCompat.getMainExecutor(context))
 
         } catch (_: Exception) {
+
             if (
                 expected == generation &&
                 container != null
@@ -631,6 +742,7 @@ class CameraFragment : Fragment() {
         cameraWatchdogJob?.cancel()
 
         cameraWatchdogJob = viewLifecycleOwner.lifecycleScope.launch {
+
             var withoutCameraMs = 0L
             var lastTime = SystemClock.elapsedRealtime()
 
@@ -647,6 +759,7 @@ class CameraFragment : Fragment() {
 
                 val now = SystemClock.elapsedRealtime()
                 val elapsed = now - lastTime
+
                 lastTime = now
 
                 val resumed = viewLifecycleOwner.lifecycle
@@ -675,6 +788,7 @@ class CameraFragment : Fragment() {
                 "Modelo não encontrado: $currentModelFile"
 
             placeButton?.isEnabled = false
+            changeButton?.isEnabled = false
             return
         }
 
@@ -687,84 +801,72 @@ class CameraFragment : Fragment() {
         val fileName = currentModelFile
 
         modelLoaded = false
+
         placeButton?.isEnabled = false
         changeButton?.isEnabled = false
 
-        /*loadJob = viewLifecycleOwner.lifecycleScope.launch {
+        statusText?.text = "Carregando acessório..."
+
+        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+
             try {
-                if (isAr) {
-                    val arNode = ArModelNode(
-                        scene.engine,
-                        PlacementMode.INSTANT
-                    ).apply {
-                        isEditable = true
-                        isScaleEditable = false
-                    }
+                val instance =
+                    scene.modelLoader.loadModelInstance(location)
 
-                    arNode.loadModelGlbAsync(
-                        glbFileLocation = location,
-                        centerOrigin = Position(0f, 0f, 1f)
-                    ) { _ ->
-                        if (
-                            !isAdded ||
-                            expected != generation ||
-                            expectedModel != modelGeneration
-                        ) {
-                            return@loadModelGlbAsync
-                        }
+                if (
+                    !isAdded ||
+                    expected != generation ||
+                    expectedModel != modelGeneration ||
+                    sceneView !== scene
+                ) {
+                    return@launch
+                }
 
-                        modelLoaded = true
-                        changeButton?.isEnabled = true
-                        placeButton?.isEnabled = placementHit != null
+                if (instance == null) {
+                    statusText?.text =
+                        "Não foi possível abrir: $fileName"
 
-                        if (scene is ARSceneView) {
-                            scene.planeRenderer.isVisible = true
-                        }
+                    return@launch
+                }
 
-                        mediaPlayer?.release()
-                        mediaPlayer = MediaPlayer.create(
-                            requireContext(),
-                            R.raw.peao
-                        )
-                        mediaPlayer?.start()
-                    }
+                val node = ModelNode(
+                    modelInstance = instance,
+                    scaleToUnits = 1.5f,
+                    centerOrigin = Position(0f, 0f, 0f)
+                ).apply {
+                    isEditable = true
+                    isScaleEditable = false
+                }
 
-                    modelNode = arNode
-                } else {
-                    val instance =
-                        scene.modelLoader.loadModelInstance(location)
+                modelNode = node
 
-                    if (
-                        expected != generation ||
-                        expectedModel != modelGeneration ||
-                        sceneView !== scene
-                    ) {
-                        return@launch
-                    }
-
-                    if (instance == null) {
-                        statusText?.text = "Não foi possível abrir o modelo."
-                        return@launch
-                    }
-
-                    val node = ModelNode(
-                        modelInstance = instance,
-                        scaleToUnits = 1.5f,
-                        centerOrigin = Position(0f, 0f, 0f)
-                    )
-
-                    node.isEditable = true
-                    modelNode = node
+                if (!isAr) {
                     scene.addChildNode(node)
+                }
 
-                    modelLoaded = true
-                    changeButton?.isEnabled = true
-                    placeButton?.isEnabled = true
+                modelLoaded = true
+
+                changeButton?.isEnabled =
+                    sharedViewModel.partidaEncerrada.value != true
+
+                placeButton?.isEnabled = if (isAr) {
+                    placementHit != null &&
+                            sharedViewModel.partidaEncerrada.value != true
+                } else {
+                    sharedViewModel.partidaEncerrada.value != true
+                }
+
+                statusText?.text = if (isAr) {
+                    "Aponte para uma superfície e toque em Posicionar."
+                } else {
+                    "Acessório carregado."
                 }
 
             } catch (e: CancellationException) {
                 throw e
+
             } catch (_: Exception) {
+
                 if (
                     expected == generation &&
                     expectedModel == modelGeneration
@@ -773,16 +875,19 @@ class CameraFragment : Fragment() {
                         "Erro ao carregar: $fileName"
                 }
             }
-        }*/
+        }
     }
 
     private fun placeModel() {
+        if (sharedViewModel.partidaEncerrada.value == true) return
+
         if (!modelLoaded) {
             Toast.makeText(
                 requireContext(),
                 "Aguarde o acessório carregar!",
                 Toast.LENGTH_SHORT
             ).show()
+
             return
         }
 
@@ -815,7 +920,10 @@ class CameraFragment : Fragment() {
                 isEnabled = true
             }
 
-            statusText?.text = "Objeto posicionado no ambiente."
+            statusText?.text =
+                "Objeto posicionado! Acessório encontrado."
+
+            sharedViewModel.registrarEncontro(currentModelFile)
 
         } catch (_: Exception) {
             statusText?.text =
@@ -824,11 +932,14 @@ class CameraFragment : Fragment() {
     }
 
     private fun changeAccessory() {
-        accessoryIndex = (accessoryIndex + 1) % accessories.size
+        if (sharedViewModel.partidaEncerrada.value == true) return
+
+        accessoryIndex =
+            (accessoryIndex + 1) % accessories.size
+
         currentModelFile = accessories[accessoryIndex]
 
         sharedViewModel.selectModel(currentModelFile)
-        loadModel()
     }
 
     private fun checkCameraPermission() {
@@ -863,7 +974,9 @@ class CameraFragment : Fragment() {
             grantResults[0] == PackageManager.PERMISSION_GRANTED
         ) {
             checkAvailability()
+
         } else if (requestCode == CAMERA_PERMISSION_CODE) {
+
             Toast.makeText(
                 requireContext(),
                 "Permissão de câmera negada",
@@ -878,6 +991,7 @@ class CameraFragment : Fragment() {
         try {
             context.assets.open(fileName).use { }
             return fileName
+
         } catch (_: Exception) {
             // Procura no armazenamento interno.
         }
@@ -885,7 +999,7 @@ class CameraFragment : Fragment() {
         val file = File(context.filesDir, fileName)
 
         return if (file.isFile) {
-            Uri.fromFile(file).toString()
+            file.absolutePath
         } else {
             null
         }
@@ -970,8 +1084,7 @@ class CameraFragment : Fragment() {
     }
 
     override fun onDestroyView() {
-        mediaPlayer?.release()
-        mediaPlayer = null
+        pararMusica()
 
         availabilityJob?.cancel()
         availabilityJob = null
